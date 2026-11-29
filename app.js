@@ -4,7 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.0";
 var SUPABASE_URL="https://pqifpislzljilqatmtly.supabase.co",SUPABASE_KEY="sb_publishable_16wAhIyuMsClbOYoAZt6aQ_unXWTJ_n";
 var supabaseClient=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
 var KEY="writers-archive-v2",PENDING_KEY="writers-archive-pending-v2",LAST_SYNC_KEY="writers-archive-sync-stamp-v2",LEGACY_KEY="writers-archive-v1",LEGACY_IMPORTED_KEY="writers-archive-legacy-imported-v2",view="write",timer=0,toastTimer=0,cloudTimer=0,mode="",parentId="",editId="";
-var currentUser=null,cloudReady=false,cloudStamp=null,cloudInFlight=false,cloudQueueAgain=false,localGeneration=0,loadedUserId=null,loadingUserId=null;
+var currentUser=null,cloudReady=false,cloudStamp=null,cloudInFlight=false,cloudQueueAgain=false,localGeneration=0,loadedUserId=null,loadingUserId=null,countedBookId="",countedSceneId="",cachedBookCount=0,cachedSceneCount=0;
 var $=function(id){return document.getElementById(id);},editor=$("editor"),dialog=$("entryDialog"),deleteDialog=$("deleteDialog"),wordDialog=$("wordLookup"),importDialog=$("importDialog"),pendingDelete=null,rememberedWord="",rememberedRange=null,wordLookupController=null,wordLookupRequest=0,loadedMammoth=null,pendingDocxImport=null,importRequest=0;
 function id(){return window.crypto&&crypto.randomUUID?crypto.randomUUID():"a"+Date.now().toString(36)+Math.random().toString(36).slice(2);}
 function scene(title){return{id:id(),title:title||"New Section",content:"<p></p>"};}
@@ -76,7 +76,7 @@ function status(s){$("saveState").textContent=s;}
 function activeKey(key){return accountKey(key,currentUser&&currentUser.id);}
 function persistLocalArchive(userId,archive,pending){localStorage.setItem(accountKey(KEY,userId),JSON.stringify(archive));if(pending)localStorage.setItem(accountKey(PENDING_KEY,userId),"1");else localStorage.removeItem(accountKey(PENDING_KEY,userId));}
 function setCloudStatus(message,state){var label=$("cloudStatus"),dot=$("cloudDot");if(label)label.textContent=message;if(dot)dot.className=state||"";}
-function save(skipEditorSync){if(!currentUser)return;if(!skipEditorSync)sync();try{var serialized=JSON.stringify(data),key=activeKey(KEY);if(serialized!==localStorage.getItem(key)){localStorage.setItem(key,serialized);localStorage.setItem(activeKey(PENDING_KEY),"1");localGeneration++;}if(cloudReady&&localStorage.getItem(activeKey(PENDING_KEY))==="1"){status("Saved here · syncing…");setCloudStatus("Saving to your account…","pending");queueCloudSync();}else if(cloudReady){status("Synced to your account");setCloudStatus("Synced across devices","ready");}else{status("Saved on this device");setCloudStatus("Saved on this device · sync when online","offline");}}catch(e){status("Browser storage is full");setCloudStatus("Device storage is full","offline");}counts();}
+function save(skipEditorSync){if(!currentUser)return;if(!skipEditorSync)sync();try{var serialized=JSON.stringify(data),key=activeKey(KEY);if(serialized!==localStorage.getItem(key)){localStorage.setItem(key,serialized);localStorage.setItem(activeKey(PENDING_KEY),"1");localGeneration++;}if(cloudReady&&localStorage.getItem(activeKey(PENDING_KEY))==="1"){status("Saved here · syncing…");setCloudStatus("Saving to your account…","pending");queueCloudSync();}else if(cloudReady){status("Synced to your account");setCloudStatus("Synced across devices","ready");}else{status("Saved on this device");setCloudStatus("Saved on this device · sync when online","offline");}}catch(e){status("Browser storage is full");setCloudStatus("Device storage is full","offline");}}
 function later(){status("Saving…");clearTimeout(timer);timer=setTimeout(save,400);}
 function toast(s){var t=$("toast");t.textContent=s;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.classList.remove("show");},2600);}
 function copyArchive(value){return JSON.parse(JSON.stringify(value));}
@@ -205,11 +205,22 @@ $("signOut").addEventListener("click",async function(){save();clearTimeout(cloud
 function counts(){
  var b=currentBook(),s=currentScene(),n=0;
  if(b)b.chapters.forEach(function(c){c.scenes.forEach(function(q){n+=words(txt(q.content));});});
- $("bookCount").textContent=n.toLocaleString();
- $("sceneCount").textContent=words(s?txt(s.content):"").toLocaleString();
+ countedBookId=b?b.id:"";countedSceneId=s?s.id:"";cachedBookCount=n;cachedSceneCount=words(s?txt(s.content):"");
+ $("bookCount").textContent=cachedBookCount.toLocaleString();
+ $("sceneCount").textContent=cachedSceneCount.toLocaleString();
  $("folio").textContent=b?b.title.toUpperCase():"";
  $("chapterName").textContent=currentChapter()?currentChapter().title.toUpperCase():"";
  $("focus").disabled=!b;$("exportText").disabled=!b;$("printPdf").disabled=!b;
+}
+function countsFromEditor(){
+ var b=currentBook(),s=currentScene();
+ if(!b||!s){counts();return;}
+ if(countedBookId!==b.id||countedSceneId!==s.id)counts();
+ var sceneText=typeof editor.innerText==="string"?editor.innerText:(editor.textContent||"");
+ var nextSceneCount=words(sceneText);
+ cachedBookCount+=nextSceneCount-cachedSceneCount;cachedSceneCount=nextSceneCount;
+ $("bookCount").textContent=cachedBookCount.toLocaleString();
+ $("sceneCount").textContent=cachedSceneCount.toLocaleString();
 }
 function renderOutline(){
  var books=$("bookList"),b=currentBook();
@@ -413,7 +424,7 @@ $("entryForm").addEventListener("submit",submit);$("closeDialog").addEventListen
 $("cancelDelete").addEventListener("click",function(){finishDelete(false);});$("confirmDelete").addEventListener("click",function(){finishDelete(true);});deleteDialog.addEventListener("cancel",function(){pendingDelete=null;});
 $("bookTitle").addEventListener("input",function(){var b=currentBook();if(b)b.title=$("bookTitle").value.trim()||"Untitled Manuscript";$("folio").textContent=($("bookTitle").value||"UNTITLED").toUpperCase();renderOutline();later();});
 $("sceneTitle").addEventListener("input",function(){var s=currentScene();if(s)s.title=$("sceneTitle").value.trim()||"Untitled Section";renderOutline();later();});
-editor.addEventListener("input",function(){sync();counts();later();});editor.addEventListener("paste",function(event){var html=event.clipboardData&&event.clipboardData.getData("text/html");if(!html)return;event.preventDefault();document.execCommand("insertHTML",false,cleanHtml(html));sync();counts();later();});editor.addEventListener("blur",save);
+editor.addEventListener("input",function(){countsFromEditor();later();});editor.addEventListener("paste",function(event){var html=event.clipboardData&&event.clipboardData.getData("text/html");if(!html)return;event.preventDefault();document.execCommand("insertHTML",false,cleanHtml(html));countsFromEditor();later();});editor.addEventListener("blur",save);
 $("toolbar").addEventListener("mousedown",function(e){if(e.target.closest("button"))e.preventDefault();});document.querySelectorAll("[data-command]").forEach(function(b){b.addEventListener("click",function(){editor.focus();var cmd=b.dataset.command;document.execCommand(cmd,false,cmd==="formatBlock"?b.dataset.value:null);sync();later();});});
 document.addEventListener("selectionchange",function(){var selection=window.getSelection();if(selection&&!selection.isCollapsed&&selection.anchorNode&&editor.contains(selection.anchorNode)){if(!rememberWordSelection()){rememberedWord="";rememberedRange=null;}return;}if(document.activeElement===editor){rememberedWord="";rememberedRange=null;}});
 editor.addEventListener("contextmenu",function(event){var word=rememberWordSelection();if(!word)return;event.preventDefault();openWordLookup(word);});
